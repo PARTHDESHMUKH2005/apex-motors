@@ -52,6 +52,9 @@ func main() {
 	// Serve static assets (CSS, JS, images) from the static/ folder
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir("static"))))
 
+	// Process-level liveness probe for container orchestration.
+	mux.HandleFunc("/healthz", LoggingMiddleware(Chain(healthHandler, MethodMiddleware("GET"))))
+
 	// Rate limited to prevent brute-force attacks.
 	mux.HandleFunc("/api/login",
 		LoggingMiddleware(Chain(loginHandler,
