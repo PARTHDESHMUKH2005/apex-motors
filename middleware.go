@@ -2,18 +2,51 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 )
 
-
 // Middleware wraps an http.HandlerFunc and returns a new one.
 // This lets us compose behaviors cleanly without nesting callbacks.
 type Middleware func(http.HandlerFunc) http.HandlerFunc
 
+// RequestIDMiddleware assigns every request a stable correlation identifier.
+// A trusted upstream ID is preserved; otherwise a cryptographically random ID
+// is generated so logs can be joined across services without leaking data.
+func RequestIDMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestID := strings.TrimSpace(r.Header.Get("X-Request-ID"))
+		if requestID == "" || len(requestID) > 128 {
+			requestID = newRequestID()
+		}
+		w.Header().Set("X-Request-ID", requestID)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey("request_id"), requestID)))
+	})
+}
 
+// SecurityHeadersMiddleware adds conservative browser protections at the
+// boundary so every HTML and API response receives the same defaults.
+func SecurityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' https://images.unsplash.com data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func newRequestID() string {
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "request-id-unavailable"
+	}
+	return hex.EncodeToString(value[:])
+}
 
 // Chain applies a list of middlewares to a handler.
 // Declaration order = execution order (first listed = outermost wrapper).
@@ -42,7 +75,6 @@ func LoggingMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-
 // MethodMiddleware rejects requests that don't match the allowed HTTP method.
 // OPTIONS is always allowed so CORS preflight passes through.
 func MethodMiddleware(method string) Middleware {
@@ -57,7 +89,6 @@ func MethodMiddleware(method string) Middleware {
 	}
 }
 
-
 // RateLimitMiddleware uses a sliding window to cap requests per IP.
 // Applied to auth endpoints to prevent brute-force attacks.
 func RateLimitMiddleware(next http.HandlerFunc) http.HandlerFunc {
@@ -70,7 +101,6 @@ func RateLimitMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		next(w, r)
 	}
 }
-
 
 // AuthMiddleware validates the JWT access token in the Authorization header.
 // On success it injects the parsed Claims into the request context so
@@ -96,7 +126,6 @@ func AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		next(w, r.WithContext(ctx))
 	}
 }
-
 
 // isRateLimited uses a sliding window to count requests per IP per minute.
 // Returns true if the IP has exceeded rateLimitMax requests.
