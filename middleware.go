@@ -11,7 +11,7 @@ import (
 
 // Middleware wraps an http.HandlerFunc and returns a new one.
 // This lets us compose behaviors cleanly without nesting callbacks.
-type Middleware func(http.HandlerFunc) http.Handlerfunc
+type Middleware func(http.HandlerFunc) http.HandlerFunc
 
 
 
