@@ -1,19 +1,22 @@
 package main
 
 import (
+	"context"
 	"log"
 	"math/rand"
 	"net/http"
+	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/rs/cors"
 )
 
 func main() {
-	rand.Seed(time.Now().UnixNano()}
+	rand.Seed(time.Now().UnixNano())
 
-			  
 	// Populate the in-memory store with demo cars
 	seedDemoInventory()
 
@@ -99,7 +102,6 @@ func main() {
 			}
 		}))
 
-
 	// POST /api/valuate — rule-based car valuation engine
 	mux.HandleFunc("/api/valuate",
 		LoggingMiddleware(Chain(valuateHandler,
@@ -123,10 +125,11 @@ func main() {
 		AllowCredentials: true,
 		MaxAge:           300, // cache preflight for 5 minutes
 	})
+	handler := SecurityHeadersMiddleware(RequestIDMiddleware(c.Handler(mux)))
 
 	srv := &http.Server{
 		Addr:         serverAddr,
-		Handler:      c.Handler(mux),
+		Handler:      handler,
 		ReadTimeout:  serverReadTTO,
 		WriteTimeout: serverWriteTTO,
 		IdleTimeout:  serverIdleTTO,
@@ -134,9 +137,26 @@ func main() {
 
 	log.Println("  APEX MOTORS  →  http://localhost:5001      ")
 	log.Println("  Login:  seller / carmarket123              ")
-	
 
-	if err := srv.ListenAndServe(); err != nil {
-		log.Fatal(err)
+	serverErrors := make(chan error, 1)
+	go func() {
+		serverErrors <- srv.ListenAndServe()
+	}()
+
+	shutdown := make(chan os.Signal, 1)
+	signal.Notify(shutdown, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-serverErrors:
+		if err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	case sig := <-shutdown:
+		log.Printf("received %s; shutting down gracefully", sig)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("graceful shutdown failed: %v", err)
+		}
 	}
 }
